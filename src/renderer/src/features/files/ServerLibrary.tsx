@@ -1,6 +1,7 @@
 import { agentAccessRank, canPreviewAttachment, type FilePreview, type ServerSummary } from "@openbot/contracts/ipc";
 import { AGENT_ACCESS_CAPABILITY } from "@openbot/contracts/team-protocol/agent-access-v1";
 import { LIBRARY_FOLDERS_CAPABILITY } from "@openbot/contracts/team-protocol/library-folders-v1";
+import { WORKSPACE_DIRECTORY_CAPABILITY } from "@openbot/contracts/team-protocol/workspace-directory-v1";
 import { classifyFailure } from "@openbot/telemetry";
 import type { AgentProfile } from "@openbot/ui/data";
 import type { AttachmentMediaSource } from "@openbot/ui/features/conversation/AttachmentCards";
@@ -15,6 +16,7 @@ import {
   openedAttachmentUrl,
   remoteAttachmentUrlWith,
 } from "../conversation/attachment-preview";
+import { releaseFilePreviewPage } from "../conversation/conversation-port";
 import { type AgentLevelsSource, createAgentLevels } from "../conversation/message-delete-access";
 import { useRemoteChatContent } from "../servers/remote-chat-content";
 import { serverRoleCanAdminister, serverSupportsCapability } from "../servers/server-capabilities";
@@ -39,10 +41,21 @@ function thumbnailUrl(file: StoredFileRow): string | null {
 }
 
 interface Viewing {
+  kind: "stored";
   file: StoredFileRow;
   preview: FilePreview;
   origin: HTMLElement | undefined;
 }
+
+interface WorkspaceViewing {
+  kind: "workspace";
+  agentId: string;
+  path: string;
+  preview: FilePreview;
+  origin: HTMLElement | undefined;
+}
+
+type LibraryViewing = Viewing | WorkspaceViewing;
 
 export interface ServerLibraryProps {
   serverId: string;
@@ -61,7 +74,7 @@ export function ServerLibrary(props: ServerLibraryProps) {
   const storage = createStorageUsage(() => ({ serverId: props.serverId, input: { scope: "host" } }), props.calls);
   const agents = createServerAgents(() => props.serverId, props.calls);
   const remoteChatContent = useRemoteChatContent();
-  const [viewing, setViewing] = createSignal<Viewing | null>(null);
+  const [viewing, setViewing] = createSignal<LibraryViewing | null>(null);
   const agentIds = createMemo(() => new Set((agents() ?? []).map((agent) => agent.id)));
   const fileAgents = createMemo(
     () => new Map((storage.state.usage?.files ?? []).map((file) => [file.id, file.agentId] as const)),
@@ -127,7 +140,7 @@ export function ServerLibrary(props: ServerLibraryProps) {
       const preview = await attachmentFilePreview(file);
       if (preview.previewKind === "none") return act(file, "open");
       const focused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-      setViewing({ file, preview, origin: origin ?? focused });
+      setViewing({ kind: "stored", file, preview, origin: origin ?? focused });
     } catch (error) {
       actionToast.error(t("files.storage.openFailed", { name: file.name }), {
         description: errorMessage(error, t("files.storage.tryAgain")),
@@ -136,12 +149,75 @@ export function ServerLibrary(props: ServerLibraryProps) {
     }
   }
 
+  async function actWorkspaceFile(
+    agentId: string,
+    path: string,
+    action: "open" | "reveal" | "download",
+  ): Promise<void> {
+    const openWorkspaceFile = props.calls().agent.openWorkspaceFile;
+    if (!openWorkspaceFile) return;
+    try {
+      await openWorkspaceFile({ agentId, path, action });
+    } catch (error) {
+      actionToast.error(t("files.storage.openFailed", { name: path }), {
+        description: errorMessage(error, t("files.storage.tryAgain")),
+        report: { operation: "other", source: "action", cause_code: classifyFailure(error) },
+      });
+    }
+  }
+
+  async function openWorkspacePreview(agentId: string, path: string): Promise<void> {
+    const previewWorkspaceFile = props.calls().agent.previewWorkspaceFile;
+    if (!previewWorkspaceFile) return;
+    try {
+      const preview = await previewWorkspaceFile({ agentId, path });
+      if (preview.previewKind === "none" && props.calls().agent.openWorkspaceFile) {
+        releaseWorkspacePreview(preview);
+        await actWorkspaceFile(agentId, path, "open");
+        return;
+      }
+      const focused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+      const shown = viewing();
+      releaseWorkspacePreview(shown?.kind === "workspace" ? shown.preview : undefined, preview.pageUrl);
+      setViewing({ kind: "workspace", agentId, path, preview, origin: focused });
+    } catch (error) {
+      actionToast.error(t("files.storage.openFailed", { name: path }), {
+        description: errorMessage(error, t("files.storage.tryAgain")),
+        report: { operation: "other", source: "action", cause_code: classifyFailure(error) },
+      });
+    }
+  }
+
+  function workspaceDirectoryLister() {
+    const listWorkspaceDirectory = props.calls().agent.listWorkspaceDirectory;
+    if (!serverSupportsCapability(props.server, WORKSPACE_DIRECTORY_CAPABILITY) || !listWorkspaceDirectory)
+      return undefined;
+    return (agentId: string, path: string) => listWorkspaceDirectory({ agentId, path });
+  }
+
+  function workspaceFilePreviewer() {
+    if (!props.calls().agent.previewWorkspaceFile) return undefined;
+    return (agentId: string, path: string) => void openWorkspacePreview(agentId, path);
+  }
+
   function closeViewer(): void {
-    const origin = viewing()?.origin;
+    const shown = viewing();
+    const origin = shown?.origin;
+    if (shown?.kind === "workspace") releaseWorkspacePreview(shown.preview);
     setViewing(null);
     flush();
     if (origin?.isConnected) origin.focus({ preventScroll: true });
   }
+
+  function releaseWorkspacePreview(preview: FilePreview | undefined, nextPageUrl?: string): void {
+    if (!preview?.pageUrl || preview.pageUrl === nextPageUrl) return;
+    releaseFilePreviewPage(preview.pageUrl);
+  }
+
+  onCleanup(() => {
+    const shown = viewing();
+    if (shown?.kind === "workspace") releaseWorkspacePreview(shown.preview);
+  });
 
   return (
     <div class="library-panel">
@@ -158,6 +234,8 @@ export function ServerLibrary(props: ServerLibraryProps) {
               macWindowControls={macWindowControls()}
               onOpen={(file, origin) => void open(file, origin)}
               onAction={act}
+              listWorkspaceDirectory={workspaceDirectoryLister()}
+              onOpenWorkspaceFile={workspaceFilePreviewer()}
               onDeleteFiles={storage.deleteFiles}
               onSaveFiles={storage.saveFiles}
               folders={folders.snapshot()}
@@ -183,6 +261,7 @@ export function ServerLibrary(props: ServerLibraryProps) {
             opensFiles={props.opensFiles !== false}
             remoteContent={remoteChatContent.enabled(props.serverId)}
             onAction={act}
+            onWorkspaceAction={actWorkspaceFile}
             onOpenUrl={props.onOpenUrl}
             onClose={closeViewer}
           />
@@ -193,11 +272,16 @@ export function ServerLibrary(props: ServerLibraryProps) {
 }
 
 function LibraryViewer(props: {
-  viewing: Viewing;
+  viewing: LibraryViewing;
   agents: AgentProfile[];
   opensFiles: boolean;
   remoteContent: boolean;
   onAction: (file: StoredFileRow, action: StoredFileAction) => Promise<void>;
+  onWorkspaceAction: (
+    agentId: string,
+    path: string,
+    action: "open" | "reveal" | "download",
+  ) => Promise<void>;
   onOpenUrl: (url: string) => void;
   onClose: () => void;
 }) {
@@ -207,13 +291,26 @@ function LibraryViewer(props: {
   };
   document.addEventListener("keydown", onKeyDown);
   onCleanup(() => document.removeEventListener("keydown", onKeyDown));
-  const file = () => props.viewing.file;
-  const reveal = () => void props.onAction(file(), "reveal");
+  const file = () => (props.viewing.kind === "stored" ? props.viewing.file : undefined);
+  const name = () => (props.viewing.kind === "stored" ? props.viewing.file.name : props.viewing.preview.name);
+  const workspaceAction = (action: "open" | "reveal" | "download") => {
+    if (props.viewing.kind === "workspace")
+      void props.onWorkspaceAction(props.viewing.agentId, props.viewing.path, action);
+  };
+  const reveal = () => {
+    const shown = file();
+    if (shown) void props.onAction(shown, "reveal");
+    else workspaceAction("reveal");
+  };
   const onReveal = () => (props.opensFiles ? reveal : undefined);
+  const sourceUrl = () => {
+    const shown = file();
+    return shown ? openedAttachmentUrl(shown.previewUrl) : null;
+  };
   return (
     <section
       class="library-viewer"
-      aria-label={file().name}
+      aria-label={name()}
       tabindex="-1"
       ref={(element) => requestAnimationFrame(() => element.focus({ preventScroll: true }))}
     >
@@ -223,14 +320,22 @@ function LibraryViewer(props: {
           remoteContent={props.remoteContent}
           preview={props.viewing.preview}
           agents={props.agents}
-          sourceUrl={openedAttachmentUrl(file().previewUrl)}
+          sourceUrl={sourceUrl()}
           maxWidth={() => VIEWER_WIDTH}
           onWidthChange={() => undefined}
           onOpenLink={props.onOpenUrl}
           onOpenSharedFile={() => undefined}
           allowExternalOpen={props.opensFiles}
-          onOpenExternally={() => void props.onAction(file(), "open")}
-          onDownload={() => void props.onAction(file(), "download")}
+          onOpenExternally={() => {
+            const shown = file();
+            if (shown) void props.onAction(shown, "open");
+            else workspaceAction("open");
+          }}
+          onDownload={() => {
+            const shown = file();
+            if (shown) void props.onAction(shown, "download");
+            else workspaceAction("download");
+          }}
           onReveal={onReveal()}
           onClose={props.onClose}
         />

@@ -8,6 +8,7 @@ import {
   libraryFolderPath,
   libraryFolderTree,
   type StoredFileWorkflow,
+  type WorkspaceDirectory,
 } from "@openbot/contracts/ipc";
 import {
   ArrowRight,
@@ -17,6 +18,7 @@ import {
   DropdownMenu,
   File,
   Folder,
+  FolderOpen,
   FolderInput,
   FolderPlus,
   LayoutDashboard,
@@ -57,6 +59,7 @@ import { type LibraryCounts, type LibraryFavorite, LibraryFolderTree } from "./L
 import { LibraryMoveItems, LibraryMoveSubmenu } from "./LibraryMoveItems";
 import { LibraryPathHead } from "./LibraryPathHead";
 import { type LibraryBatchAction, type LibraryPillStep, LibrarySelectionPill } from "./LibrarySelectionPill";
+import { WorkspaceDirectoryTree } from "./WorkspaceDirectoryTree";
 import { createLibraryFolderDrag, type LibraryDragItem, type LibraryDropTarget } from "./library-folder-drag";
 import {
   AGENTS_SECTION,
@@ -104,6 +107,8 @@ export interface LibraryPageProps {
   mediaSource?: AttachmentMediaSource | undefined;
   pictureUrl?: ((file: StoredFileRow) => string | null) | undefined;
   opensFiles?: boolean | undefined;
+  listWorkspaceDirectory?: ((agentId: string, path: string) => Promise<WorkspaceDirectory>) | undefined;
+  onOpenWorkspaceFile?: ((agentId: string, path: string) => void) | undefined;
 }
 
 export type BatchFileAction = (files: readonly StoredFileRow[], onProgress: (done: number) => void) => Promise<number>;
@@ -131,6 +136,7 @@ function isPicture(file: StoredFileRow): boolean {
 
 export function LibraryPage(props: LibraryPageProps) {
   const { t } = useText();
+  const [workspaceMode, setWorkspaceMode] = createSignal(false);
   const [search, setSearch] = createSignal("");
   const [type, setType] = createSignal<FileTypeFilter>("all");
   const [view, setView] = createSignal<LibraryView>("mosaic");
@@ -154,6 +160,10 @@ export function LibraryPage(props: LibraryPageProps) {
   const pictureUrl = (file: StoredFileRow) => props.pictureUrl?.(file) ?? file.previewUrl;
   const mosaic = createLibraryMosaic();
   const agents = () => props.agents ?? NO_AGENTS;
+  const workspaceAvailable = () =>
+    props.listWorkspaceDirectory !== undefined &&
+    props.onOpenWorkspaceFile !== undefined &&
+    agents().length > 0;
   const agentById = createMemo(() => new Map(agents().map((agent) => [agent.id, agent])));
   const agentOf = (agentId: string | null) => (agentId ? agentById().get(agentId) : undefined);
   const agentName = (agentId: string | null) => agentOf(agentId)?.name;
@@ -164,6 +174,7 @@ export function LibraryPage(props: LibraryPageProps) {
   const folderMode = () => snapshot() !== null;
   const foldersLoading = () => !folderMode() && props.foldersLoading === true && props.onFolderAction !== undefined;
   const folderShell = () => folderMode() || foldersLoading();
+  const workspaceShell = () => folderShell() || workspaceAvailable();
   const folderList = () => snapshot()?.folders ?? NO_FOLDERS;
   const folderById = createMemo(() => new Map(folderList().map((folder) => [folder.id, folder])));
   const canCreateFolder = () => folderList().length < LIBRARY_FOLDER_LIMITS.folders;
@@ -466,6 +477,7 @@ export function LibraryPage(props: LibraryPageProps) {
 
   function go(next: LibraryLocation): void {
     if (busy()) return;
+    setWorkspaceMode(false);
     if (next.kind === "agent" || next.kind === "folder")
       reveal(next.agentId, next.kind === "folder" ? next.folderId : undefined);
     const workflowFolder = next.kind === "workflow" ? workflowById().get(next.workflowId)?.folder : undefined;
@@ -1078,7 +1090,7 @@ export function LibraryPage(props: LibraryPageProps) {
           pictures.attach(element);
         }}
       >
-        <Show when={!folderShell()}>
+        <Show when={!workspaceShell()}>
           <header class="library-head">
             <h2 class="library-title">{t("files.library.title")}</h2>
             <div class="library-tools">
@@ -1093,12 +1105,29 @@ export function LibraryPage(props: LibraryPageProps) {
             </div>
           </header>
         </Show>
-        <FileListStatus
-          loading={props.loading}
-          error={props.error}
-          onRetry={props.onRetry}
-          empty={files().length === 0 && folderList().length === 0}
-        >
+        <Show when={!workspaceMode()} fallback={
+          <Show when={workspaceAvailable()}>
+            <Show when={props.listWorkspaceDirectory} keyed>
+              {(listDirectory) => (
+                <Show when={props.onOpenWorkspaceFile} keyed>
+                  {(onOpenWorkspaceFile) => (
+                    <WorkspaceDirectoryTree
+                      agents={agents()}
+                      listDirectory={listDirectory()}
+                      onOpenFile={onOpenWorkspaceFile()}
+                    />
+                  )}
+                </Show>
+              )}
+            </Show>
+          </Show>
+        }>
+          <FileListStatus
+            loading={props.loading}
+            error={props.error}
+            onRetry={props.onRetry}
+            empty={files().length === 0 && folderList().length === 0}
+          >
           <LibraryFolderTiles
             folders={tileFolders()}
             allFolders={folderList()}
@@ -1284,7 +1313,8 @@ export function LibraryPage(props: LibraryPageProps) {
               </ul>
             </Show>
           </Show>
-        </FileListStatus>
+          </FileListStatus>
+        </Show>
         <Show when={marquee.box()}>
           {(box) => (
             <div

@@ -1,4 +1,4 @@
-import { canPreviewAttachment, type StoredFileRow } from "@openbot/contracts/ipc";
+import { canPreviewAttachment, type StoredFileRow, type WorkspaceDirectory } from "@openbot/contracts/ipc";
 import type { AgentPickerAgent } from "@openbot/ui/features/agents/AgentPicker";
 import { ConversationFilesPanel } from "@openbot/ui/features/files/ConversationFilesPanel";
 import type { JSX } from "@solidjs/web";
@@ -18,6 +18,8 @@ export default function ChatFilesPanel(props: {
   onPreviewFile: (file: StoredFileRow) => void;
   onShowMessage: (messageId: string) => void;
   calls?: FilesPort | undefined;
+  listWorkspaceDirectory?: ((agentId: string, path: string) => Promise<WorkspaceDirectory>) | undefined;
+  onOpenWorkspaceFile?: ((agentId: string, path: string) => void) | undefined;
   workspaceAgents: readonly AgentPickerAgent[];
   onOpenWorkspace: (agentId: string) => void;
   resizer?: JSX.Element;
@@ -57,6 +59,8 @@ export default function ChatFilesPanel(props: {
       }
       onFileAction={(file, action) => storage.fileAction(file, action, showInChat)}
       workspaceAgents={props.workspaceAgents}
+      listWorkspaceDirectory={props.listWorkspaceDirectory}
+      onOpenWorkspaceFile={props.onOpenWorkspaceFile}
       onOpenWorkspace={props.onOpenWorkspace}
       resizer={props.resizer}
     />

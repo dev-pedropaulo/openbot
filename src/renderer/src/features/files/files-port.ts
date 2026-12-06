@@ -1,7 +1,11 @@
 import type { OpenBotDesktopApi } from "@openbot/contracts/ipc";
 
 export interface FilesPort {
-  agent: Pick<OpenBotDesktopApi["agent"], "listAgents">;
+  agent: Pick<OpenBotDesktopApi["agent"], "listAgents"> & {
+    listWorkspaceDirectory?: OpenBotDesktopApi["agent"]["listWorkspaceDirectory"] | undefined;
+    previewWorkspaceFile?: OpenBotDesktopApi["agent"]["previewWorkspaceFile"] | undefined;
+    openWorkspaceFile?: OpenBotDesktopApi["agent"]["openWorkspaceFile"] | undefined;
+  };
   storage: Pick<OpenBotDesktopApi["storage"], "clear" | "deleteFile" | "getUsage" | "openFile"> &
     Partial<
       Pick<

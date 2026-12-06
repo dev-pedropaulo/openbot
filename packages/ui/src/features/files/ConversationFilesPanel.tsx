@@ -2,11 +2,13 @@ import { Button, buttonVariants, ChevronDown, Folder, X } from "@openbot/ui";
 import type { AgentProfile } from "@openbot/ui/data";
 import { useText } from "@openbot/ui/text";
 import type { JSX } from "@solidjs/web";
-import { onSettled, Show } from "solid-js";
+import { createSignal, onSettled, Show } from "solid-js";
 import { createScrollFades } from "../../components/createScrollFades";
 import { AgentPicker, type AgentPickerAgent } from "../agents/AgentPicker";
 import { FileList } from "./FileList";
 import { fileCountLabel, type StoredFileAction, type StoredFileRow } from "./files-view";
+import type { WorkspaceDirectory } from "@openbot/contracts/ipc";
+import { WorkspaceDirectoryTree } from "./WorkspaceDirectoryTree";
 
 export interface ConversationFilesPanelProps {
   conversationTitle: string;
@@ -24,6 +26,8 @@ export interface ConversationFilesPanelProps {
   onFileAction: (file: StoredFileRow, action: StoredFileAction) => void | Promise<void>;
   workspaceAgents?: readonly AgentPickerAgent[];
   onOpenWorkspace?: (agentId: string) => void;
+  listWorkspaceDirectory?: ((agentId: string, path: string) => Promise<WorkspaceDirectory>) | undefined;
+  onOpenWorkspaceFile?: ((agentId: string, path: string) => void) | undefined;
   resizer?: JSX.Element;
 }
 
@@ -67,6 +71,11 @@ export function ConversationFilesPanel(props: ConversationFilesPanelProps) {
   const { t, format } = useText();
   const fades = createScrollFades();
   const workspaceAgents = () => props.workspaceAgents ?? [];
+  const [view, setView] = createSignal<"chat" | "workspaces">("chat");
+  const workspaceTreeAvailable = () =>
+    props.listWorkspaceDirectory !== undefined &&
+    props.onOpenWorkspaceFile !== undefined &&
+    workspaceAgents().length > 0;
   onSettled(() => fades.stop);
   return (
     <aside
@@ -100,27 +109,101 @@ export function ConversationFilesPanel(props: ConversationFilesPanelProps) {
       </header>
       <div class={["conversation-files-content", fades.classes()]} ref={fades.bind} onScroll={fades.measure}>
         <div ref={fades.watch}>
-          <Show when={workspaceAgents().length > 0 && props.onOpenWorkspace}>
-            <WorkspaceFolderEntry agents={workspaceAgents()} onOpen={(agentId) => props.onOpenWorkspace?.(agentId)} />
+          <Show
+            when={workspaceTreeAvailable()}
+            fallback={
+              <>
+                <Show when={workspaceAgents().length > 0 && props.onOpenWorkspace}>
+                  <WorkspaceFolderEntry
+                    agents={workspaceAgents()}
+                    onOpen={(agentId) => props.onOpenWorkspace?.(agentId)}
+                  />
+                </Show>
+                <FileList
+                  label={t("files.conversation.label", { title: props.conversationTitle })}
+                  files={props.files}
+                  agents={props.agents}
+                  showConversation={false}
+                  compact
+                  groupByDay
+                  groupHeadingLevel={3}
+                  loading={props.loading}
+                  error={props.error}
+                  onRetry={props.onRetry}
+                  now={props.now}
+                  canDelete={props.canDelete}
+                  emptyTitle={t("files.conversation.emptyTitle")}
+                  emptyDescription={t("files.conversation.emptyDescription")}
+                  onPreview={props.onPreviewFile}
+                  onAction={props.onFileAction}
+                />
+              </>
+            }
+          >
+            <div
+              class="conversation-files-tabs"
+              role="tablist"
+              aria-label={t("files.conversation.label", { title: props.conversationTitle })}
+            >
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                role="tab"
+                aria-selected={view() === "chat" ? "true" : "false"}
+                class="conversation-files-tab"
+                onClick={() => setView("chat")}
+              >
+                {t("files.conversation.chatFilesTab")}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                role="tab"
+                aria-selected={view() === "workspaces" ? "true" : "false"}
+                class="conversation-files-tab"
+                onClick={() => setView("workspaces")}
+              >
+                {t("files.conversation.workspaceFoldersTab")}
+              </Button>
+            </div>
+            <Show when={view() === "chat"}>
+              <FileList
+                label={t("files.conversation.label", { title: props.conversationTitle })}
+                files={props.files}
+                agents={props.agents}
+                showConversation={false}
+                compact
+                groupByDay
+                groupHeadingLevel={3}
+                loading={props.loading}
+                error={props.error}
+                onRetry={props.onRetry}
+                now={props.now}
+                canDelete={props.canDelete}
+                emptyTitle={t("files.conversation.emptyTitle")}
+                emptyDescription={t("files.conversation.emptyDescription")}
+                onPreview={props.onPreviewFile}
+                onAction={props.onFileAction}
+              />
+            </Show>
+            <Show when={view() === "workspaces" && workspaceTreeAvailable()}>
+              <Show when={props.listWorkspaceDirectory} keyed>
+                {(listDirectory) => (
+                  <Show when={props.onOpenWorkspaceFile} keyed>
+                    {(onOpenWorkspaceFile) => (
+                      <WorkspaceDirectoryTree
+                        agents={workspaceAgents()}
+                        listDirectory={listDirectory()}
+                        onOpenFile={onOpenWorkspaceFile()}
+                      />
+                    )}
+                  </Show>
+                )}
+              </Show>
+            </Show>
           </Show>
-          <FileList
-            label={t("files.conversation.label", { title: props.conversationTitle })}
-            files={props.files}
-            agents={props.agents}
-            showConversation={false}
-            compact
-            groupByDay
-            groupHeadingLevel={3}
-            loading={props.loading}
-            error={props.error}
-            onRetry={props.onRetry}
-            now={props.now}
-            canDelete={props.canDelete}
-            emptyTitle={t("files.conversation.emptyTitle")}
-            emptyDescription={t("files.conversation.emptyDescription")}
-            onPreview={props.onPreviewFile}
-            onAction={props.onFileAction}
-          />
         </div>
       </div>
     </aside>

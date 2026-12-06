@@ -95,6 +95,9 @@ interface LibraryFolderTreeProps {
   removedFiles: boolean;
   otherFiles: boolean;
   workflows: LibraryWorkflowTree;
+  workspaces?: boolean | undefined;
+  workspacesActive?: boolean | undefined;
+  onOpenWorkspaces?: (() => void) | undefined;
   onSearch: (search: string) => void;
   onGo: (place: LibraryLocation) => void;
   onOpenChange: (key: string, open: boolean) => void;
@@ -706,10 +709,20 @@ export function LibraryFolderTree(props: LibraryFolderTreeProps) {
                 label={t("files.library.allFiles")}
                 count={props.counts.all}
                 off={props.dropOff(undefined)}
-                current={current(ALL_FILES)}
+                current={!props.workspacesActive && current(ALL_FILES)}
                 onGo={() => props.onGo(ALL_FILES)}
               />
             </li>
+            <Show when={props.workspaces}>
+              <li>
+                <SideRow
+                  icon={<FolderOpen aria-hidden="true" />}
+                  label={t("files.library.workspaces")}
+                  current={props.workspacesActive === true}
+                  onGo={() => props.onOpenWorkspaces?.()}
+                />
+              </li>
+            </Show>
             <li>
               <SideRow
                 icon={<Clock3 aria-hidden="true" />}

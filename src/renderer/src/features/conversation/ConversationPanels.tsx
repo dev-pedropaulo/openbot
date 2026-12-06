@@ -482,6 +482,12 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     const agentIds = channel.memberAgentIds();
     return props.agents.filter((agent) => agentIds.has(agent.id));
   });
+  const workspaceDirectoryLister = (server: ServerSummary) => {
+    if (!serverSupportsCapability(server, WORKSPACE_DIRECTORY_CAPABILITY) && workspaceAgents().length === 0)
+      return undefined;
+    return (agentId: string, path: string) =>
+      conversationRuntime(props).agent.listWorkspaceDirectory({ agentId, path });
+  };
   const openAgentWorkspace = (agentId: string) => openWorkspaceFolder(".", agentId, "tab");
   function showFileMessage(messageId: string) {
     if (channel) void replyJump.reveal(messageId, undefined, undefined);
@@ -746,6 +752,8 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
                 onShowMessage={showFileMessage}
                 calls={props.runtime?.storageCalls}
                 workspaceAgents={workspaceAgents()}
+                listWorkspaceDirectory={workspaceDirectoryLister(server())}
+                onOpenWorkspaceFile={(agentId, path) => openWorkspaceFile(path, undefined, agentId, "tab")}
                 onOpenWorkspace={openAgentWorkspace}
                 resizer={paneResizer(split, "conversation-files-panel")}
               />
